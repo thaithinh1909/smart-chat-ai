@@ -1,0 +1,5 @@
+# Bỏ qua thư mục chứa package của Node.js (rất nặng)
+node_modules/
+
+# Bỏ qua file chứa mật khẩu/key bảo mật
+.env
