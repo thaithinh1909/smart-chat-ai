@@ -1,4 +1,4 @@
-// File này làm nhiệm vụ gọi các API liên quan đến User
+// File này gọi các API liên quan đến User: Danh sách, Tìm kiếm và Hồ sơ cá nhân.
 
 import 'dart:convert';
 import 'package:http/http.dart' as http;
@@ -7,36 +7,76 @@ import '../models/user_model.dart';
 import '../utils/constants.dart';
 
 class UserService {
-  // Hàm lấy danh sách người dùng
-  Future<List<User>> getAllUsers() async {
-    // 1. Mở ngăn kéo lấy Token
+  Future<String> _getToken() async {
     final prefs = await SharedPreferences.getInstance();
     final token = prefs.getString('jwt_token');
-
     if (token == null) {
       throw Exception('Không tìm thấy Token, vui lòng đăng nhập lại!');
     }
+    return token;
+  }
 
-    // 2. Gắn Token vào Header và gọi API
+  // [Phần A] Lấy tất cả người dùng
+  Future<List<User>> getAllUsers() async {
+    final token = await _getToken();
     final url = Uri.parse('${AppConfig.baseUrl}/users');
+
     final response = await http.get(
       url,
       headers: {
         'Content-Type': 'application/json',
-        'Authorization': 'Bearer $token', // Bắt buộc phải có khoảng trắng sau chữ Bearer
+        'Authorization': 'Bearer $token',
       },
     );
 
-    // 3. Xử lý kết quả trả về
     if (response.statusCode == 200) {
-      // Decode chuỗi JSON thành một List (Mảng)
       List<dynamic> body = jsonDecode(response.body);
-      
-      // Biến mảng JSON thành mảng các Object User
-      List<User> users = body.map((dynamic item) => User.fromJson(item)).toList();
-      return users;
+      return body.map((dynamic item) => User.fromJson(item)).toList();
     } else {
-      throw Exception('Lỗi tải danh sách người dùng: ${response.statusCode}');
+      throw Exception('Lỗi tải danh sách người dùng (${response.statusCode})');
+    }
+  }
+
+  // [Phần B] Tìm kiếm người dùng theo từ khóa
+  Future<List<User>> searchUsers(String keyword) async {
+    final token = await _getToken();
+    final encodedKeyword = Uri.encodeQueryComponent(keyword);
+    final url = Uri.parse('${AppConfig.baseUrl}/users/search?keyword=$encodedKeyword');
+
+    final response = await http.get(
+      url,
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer $token',
+      },
+    );
+
+    if (response.statusCode == 200) {
+      List<dynamic> body = jsonDecode(response.body);
+      return body.map((dynamic item) => User.fromJson(item)).toList();
+    } else {
+      throw Exception('Lỗi tìm kiếm người dùng (${response.statusCode})');
+    }
+  }
+
+  // [Phần C] Lấy thông tin cá nhân của chính mình
+  Future<User> getMyProfile() async {
+    final token = await _getToken();
+    final url = Uri.parse('${AppConfig.baseUrl}/users/profile');
+
+    final response = await http.get(
+      url,
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer $token',
+      },
+    );
+
+    if (response.statusCode == 200) {
+      final data = jsonDecode(response.body);
+      return User.fromJson(data);
+    } else {
+      throw Exception('Không thể tải thông tin cá nhân (${response.statusCode})');
     }
   }
 }

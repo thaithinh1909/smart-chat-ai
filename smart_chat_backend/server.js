@@ -1,30 +1,46 @@
+// File khởi chạy Backend (Kết hợp Express REST API, Thư mục ảnh tĩnh và Socket.IO Realtime)
+
 const express = require('express');
+const http = require('http');
+const path = require('path'); // Module xử lý đường dẫn thư mục
+const { Server } = require('socket.io');
 const cors = require('cors');
 require('dotenv').config();
 require('./config/db.js');
 
-// THÊM DÒNG NÀY: Import file authRoutes
 const authRoutes = require('./routes/authRoutes.js'); 
-// THÊM DÒNG NÀY: Import userRoutes
-const userRoutes = require('./routes/userRoutes.js');
+const userRoutes = require('./routes/userRoutes.js'); 
 const chatRoutes = require('./routes/chatRoutes.js');
+const { setupChatSocket } = require('./sockets/chatSocket.js');
 
 const app = express();
+const server = http.createServer(app);
+
+const io = new Server(server, {
+    cors: {
+        origin: '*',
+        methods: ['GET', 'POST']
+    }
+});
+
+app.set('io', io);
+setupChatSocket(io);
+
 app.use(cors());
 app.use(express.json());
 
-// THÊM DÒNG NÀY: Gắn đường dẫn gốc cho các route xác thực
+// Mở công khai thư mục 'uploads' để trình duyệt và Flutter tải được hình ảnh
+app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
+
 app.use('/api/auth', authRoutes);
-// THÊM DÒNG NÀY: Gắn đường dẫn /api/users
-app.use('/api/users', userRoutes);
-// THÊM DÒNG NÀY: Gắn đường dẫn /api/chat
+app.use('/api/users', userRoutes); 
 app.use('/api/chat', chatRoutes);
 
 app.get('/', (req, res) => {
-    res.json({ message: "SMART CHAT API IS RUNNING!" });
+    res.json({ message: "SMART CHAT API & SOCKET.IO IS RUNNING!" });
 });
 
 const PORT = process.env.PORT || 5000;
-app.listen(PORT, () => {
-    console.log(`🚀 Server đang chạy tại: http://localhost:${PORT}`);
+server.listen(PORT, () => {
+    console.log(`🚀 Server & Socket.IO đang chạy tại: http://localhost:${PORT}`);
 });

@@ -5,6 +5,7 @@ class AppColors {
   static const Color background = Color(0xFFF3F4F6);
   static const Color textMain = Color(0xFF111827);
   static const Color textSecondary = Color(0xFF6B7280);
+  static const Color onlineGreen = Color(0xFF10B981); // Màu chấm xanh khi Online
 }
 
 class AppConfig {
@@ -14,4 +15,6 @@ class AppConfig {
   // Nếu cắm cáp điện thoại thật: Phải dùng IP mạng LAN của máy tính (vd: 'http://192.168.1.x:5000/api')
   
   static const String baseUrl = 'http://127.0.0.1:5000/api'; // Tạm để localhost, bạn chỉnh lại theo máy bạn nhé!
+  // Địa chỉ dành cho kết nối Socket.IO (không có đuôi /api)
+  static const String socketUrl = 'http://127.0.0.1:5000';
 }
