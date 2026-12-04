@@ -1,4 +1,6 @@
-// File này quản lý kết nối Socket.IO, danh sách Online, Thông báo và sự kiện Xóa tin nhắn.
+// File này quản lý kết nối Socket.IO: danh sách Online, Thông báo, Tin nhắn Realtime,
+// sự kiện Xóa tin nhắn và sự kiện Smart Bot đang gõ (bot_typing).
+// Dữ liệu đi: Backend Socket.IO -> SocketService -> các màn hình (HomeScreen, ChatScreen, GroupChatScreen, SmartBotScreen).
 
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -126,11 +128,11 @@ class SocketService {
     _socket?.emit('leave_conversation', conversationId);
   }
 
-  void onReceiveMessage(Function(Map<String,dynamic>) callback) {
+  void onReceiveMessage(Function(Map<String, dynamic>) callback) {
     _socket?.off('receive_message');
     _socket?.on('receive_message', (data) {
       if (data != null) {
-        callback(Map<String,dynamic>.from(data));
+        callback(Map<String, dynamic>.from(data));
       }
     });
   }
@@ -139,7 +141,6 @@ class SocketService {
     _socket?.off('receive_message');
   }
 
-  // Lắng nghe sự kiện когда một tin nhắn bị xóa Realtime
   void onMessageDeleted(Function(int messageId) callback) {
     _socket?.off('message_deleted');
     _socket?.on('message_deleted', (data) {
@@ -151,6 +152,27 @@ class SocketService {
 
   void offMessageDeleted() {
     _socket?.off('message_deleted');
+  }
+
+  // ==========================================
+  // [TÍNH NĂNG 4] Lắng nghe trạng thái "Smart Bot đang gõ..." qua Socket.IO
+  // ==========================================
+  // Nếu xóa hàm này: Màn hình SmartBotScreen sẽ không nhận được tín hiệu 'bot_typing' từ Backend
+  void onBotTyping(Function(int conversationId, bool isTyping) callback) {
+    _socket?.off('bot_typing');
+    _socket?.on('bot_typing', (data) {
+      if (data != null && data['conversationId'] != null) {
+        final convId = int.tryParse(data['conversationId'].toString());
+        final isTyping = data['isTyping'] == true;
+        if (convId != null) {
+          callback(convId, isTyping);
+        }
+      }
+    });
+  }
+
+  void offBotTyping() {
+    _socket?.off('bot_typing');
   }
 
   void removeNotificationsByConversation(int conversationId) {

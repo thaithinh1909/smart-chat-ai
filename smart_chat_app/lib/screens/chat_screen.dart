@@ -1,5 +1,7 @@
-// File này hiển thị giao diện Nhắn tin 1-1 tích hợp:
-// Realtime Socket.IO, Gửi Hình ảnh, Tìm kiếm tin nhắn, Xóa tin nhắn và Yêu thích.
+// File này hiển thị giao diện Nhắn tin 1-1 tích hợp đầy đủ:
+// Realtime Socket.IO, Gửi Hình ảnh, Tìm kiếm tin nhắn, Xóa tin nhắn, Yêu thích,
+// Gợi ý trả lời nhanh AI (Tính năng 1), Tóm tắt AI (Tính năng 2), Dịch tin nhắn (Tính năng 3)
+// và Trích xuất việc cần làm / Lịch hẹn (Tính năng 5).
 
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
@@ -8,6 +10,11 @@ import '../models/user_model.dart';
 import '../models/message_model.dart';
 import '../services/chat_service.dart';
 import '../services/socket_service.dart';
+import '../services/ai_service.dart';
+import '../widgets/smart_reply_bar.dart';
+import '../widgets/ai_summary_sheet.dart';
+import '../widgets/message_translation_view.dart';
+import '../widgets/ai_extract_tasks_sheet.dart';
 import '../utils/constants.dart';
 
 class ChatScreen extends StatefulWidget {
@@ -22,6 +29,7 @@ class ChatScreen extends StatefulWidget {
 class _ChatScreenState extends State<ChatScreen> {
   final ChatService _chatService = ChatService();
   final SocketService _socketService = SocketService();
+  final AiService _aiService = AiService();
   final ImagePicker _imagePicker = ImagePicker();
   final TextEditingController _messageController = TextEditingController();
   final TextEditingController _searchMsgController = TextEditingController();
@@ -32,9 +40,20 @@ class _ChatScreenState extends State<ChatScreen> {
   int? _currentUserId;
   bool _isLoading = true;
   bool _isSending = false;
-  bool _isFavorite = false; // Trạng thái Yêu thích của cuộc trò chuyện
-  bool _isSearching = false; // Bật/tắt thanh tìm kiếm tin nhắn
+  bool _isFavorite = false;
+  bool _isSearching = false;
   String? _errorMessage;
+
+  // --- Trạng thái cho Tính năng AI 1: Gợi ý 3 câu trả lời nhanh ---
+  List<String> _smartReplies = [];
+  bool _isLoadingSmartReplies = false;
+  String? _smartReplyError;
+
+  // --- Trạng thái cho Tính năng AI 3: Dịch tin nhắn theo từng messageId ---
+  final Map<int, AiTranslationResult> _translations = {};
+  final Set<int> _translatingMessageIds = {};
+  final Map<int, String> _translationErrors = {};
+  final Map<int, String> _lastTranslateLang = {};
 
   @override
   void initState() {
@@ -45,6 +64,7 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   void dispose() {
     if (_conversationId != null) {
+      _aiService.markConversationRead(_conversationId!);
       _socketService.leaveConversation(_conversationId!);
     }
     _socketService.offReceiveMessage();
@@ -63,10 +83,7 @@ class _ChatScreenState extends State<ChatScreen> {
       final prefs = await SharedPreferences.getInstance();
       _currentUserId = prefs.getInt('user_id');
 
-      // 1. Lấy hoặc tạo conversationId
       final convId = await _chatService.getOrCreateConversation(widget.receiverUser.id);
-
-      // 2. Lấy lịch sử tin nhắn và danh sách Yêu thích
       final messages = await _chatService.getMessages(convId);
       final favoriteIds = await _chatService.getFavorites();
 
@@ -80,10 +97,8 @@ class _ChatScreenState extends State<ChatScreen> {
 
       _scrollToBottom();
 
-      // 3. Vào phòng Socket.IO
       _socketService.joinConversation(convId);
 
-      // 4. Lắng nghe tin nhắn mới
       _socketService.onReceiveMessage((data) {
         final incomingMessage = Message.fromJson(data);
         if (incomingMessage.conversationId == _conversationId) {
@@ -91,11 +106,11 @@ class _ChatScreenState extends State<ChatScreen> {
         }
       });
 
-      // 5. Lắng nghe sự kiện khi có tin nhắn bị xóa Realtime
       _socketService.onMessageDeleted((deletedMsgId) {
         if (!mounted) return;
         setState(() {
           _messages.removeWhere((msg) => msg.id == deletedMsgId);
+          _clearTranslationState(deletedMsgId);
         });
       });
     } catch (e) {
@@ -119,10 +134,183 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   // ==========================================
+  // [Phần AI-1] Gọi AI gợi ý 3 câu trả lời nhanh & điền vào ô nhập
+  // ==========================================
+  Future<void> _handleGetSmartReplies() async {
+    if (_conversationId == null || _isLoadingSmartReplies) return;
+
+    setState(() {
+      _isLoadingSmartReplies = true;
+      _smartReplyError = null;
+    });
+
+    try {
+      final suggestions = await _aiService.getSmartReplies(_conversationId!);
+      if (!mounted) return;
+      setState(() {
+        _smartReplies = suggestions;
+        _isLoadingSmartReplies = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _smartReplyError = e.toString();
+        _isLoadingSmartReplies = false;
+      });
+    }
+  }
+
+  void _handleSelectSmartReply(String suggestion) {
+    _messageController.text = suggestion;
+    _messageController.selection = TextSelection.fromPosition(
+      TextPosition(offset: _messageController.text.length),
+    );
+  }
+
+  void _clearSmartReplies() {
+    setState(() {
+      _smartReplies = [];
+      _smartReplyError = null;
+    });
+  }
+
+  // ==========================================
+  // [Phần AI-2] Mở hộp thoại Tóm tắt AI / "Bỏ lỡ gì"
+  // ==========================================
+  void _openSummarySheet() {
+    if (_conversationId == null) return;
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (_) => AiSummarySheet(
+        conversationId: _conversationId!,
+        title: widget.receiverUser.username,
+      ),
+    );
+  }
+
+  // ==========================================
+  // [Phần AI-5] Mở hộp thoại AI trích xuất việc cần làm / lịch hẹn từ cuộc trò chuyện
+  // ==========================================
+  void _openExtractTasksFromConversation() {
+    if (_conversationId == null) return;
+    openExtractTasksSheet(
+      context,
+      conversationId: _conversationId!,
+      title: widget.receiverUser.username,
+    );
+  }
+
+  // ==========================================
+  // [Phần AI-3 & AI-5] Menu nhấn giữ tin nhắn: Dịch / Trích xuất việc cần làm / Xóa
+  // ==========================================
+  void _showMessageActions(Message msg, bool isMe) {
+    final bool isTextMessage = msg.type != 'image';
+
+    if (!isTextMessage && !isMe) return;
+
+    showModalBottomSheet(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetContext) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (isTextMessage) ...[
+                  ListTile(
+                    leading: const Icon(Icons.translate_rounded, color: AppColors.primary),
+                    title: const Text('Dịch tin nhắn'),
+                    subtitle: const Text('Dịch sang Tiếng Việt, Anh, Nhật, Hàn'),
+                    onTap: () {
+                      Navigator.pop(sheetContext);
+                      _openTranslatePickerForMessage(msg);
+                    },
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.event_note_rounded, color: Colors.deepPurple),
+                    title: const Text('Trích xuất việc cần làm / Lịch hẹn'),
+                    subtitle: const Text('AI tách công việc & thời gian từ tin nhắn này'),
+                    onTap: () {
+                      Navigator.pop(sheetContext);
+                      openExtractTasksSheet(
+                        context,
+                        conversationId: _conversationId,
+                        messageId: msg.id,
+                        title: widget.receiverUser.username,
+                      );
+                    },
+                  ),
+                ],
+                if (isMe)
+                  ListTile(
+                    leading: const Icon(Icons.delete_outline, color: Colors.red),
+                    title: const Text('Xóa tin nhắn', style: TextStyle(color: Colors.red)),
+                    onTap: () {
+                      Navigator.pop(sheetContext);
+                      _confirmDeleteMessage(msg);
+                    },
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  void _openTranslatePickerForMessage(Message msg) {
+    if (msg.type == 'image') return;
+    showTranslateLanguagePicker(
+      context,
+      onSelect: (langOption) {
+        _handleTranslateMessage(msg.id, langOption.code);
+      },
+    );
+  }
+
+  Future<void> _handleTranslateMessage(int messageId, String targetLang) async {
+    if (_translatingMessageIds.contains(messageId)) return;
+
+    setState(() {
+      _translatingMessageIds.add(messageId);
+      _translationErrors.remove(messageId);
+      _lastTranslateLang[messageId] = targetLang;
+    });
+
+    try {
+      final result = await _aiService.translateMessage(messageId, targetLang);
+      if (!mounted) return;
+      setState(() {
+        _translations[messageId] = result;
+        _translatingMessageIds.remove(messageId);
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _translationErrors[messageId] = e.toString();
+        _translatingMessageIds.remove(messageId);
+      });
+    }
+  }
+
+  void _clearTranslationState(int messageId) {
+    _translations.remove(messageId);
+    _translatingMessageIds.remove(messageId);
+    _translationErrors.remove(messageId);
+    _lastTranslateLang.remove(messageId);
+  }
+
+  // ==========================================
   // [Phần B] Tìm kiếm tin nhắn, Xóa tin nhắn & Yêu thích
   // ==========================================
-
-  // 1. Bật/Tắt đánh dấu Yêu thích ⭐
   Future<void> _handleToggleFavorite() async {
     if (_conversationId == null) return;
     try {
@@ -148,7 +336,6 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
-  // 2. Tìm kiếm tin nhắn trong cuộc trò chuyện
   Future<void> _handleSearchMessages(String keyword) async {
     if (_conversationId == null) return;
     try {
@@ -168,7 +355,6 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
-  // 3. Xác nhận và Xóa tin nhắn của chính mình
   void _confirmDeleteMessage(Message msg) {
     if (msg.senderId != _currentUserId) return;
 
@@ -192,6 +378,7 @@ class _ChatScreenState extends State<ChatScreen> {
                   if (!mounted) return;
                   setState(() {
                     _messages.removeWhere((item) => item.id == msg.id);
+                    _clearTranslationState(msg.id);
                   });
                 } catch (e) {
                   ScaffoldMessenger.of(context).showSnackBar(
@@ -216,6 +403,8 @@ class _ChatScreenState extends State<ChatScreen> {
 
     setState(() {
       _isSending = true;
+      _smartReplies = [];
+      _smartReplyError = null;
     });
 
     try {
@@ -393,8 +582,21 @@ class _ChatScreenState extends State<ChatScreen> {
           },
         ),
         actions: [
-          // 1. Nút bật/tắt Tìm kiếm tin nhắn 🔎
+          // Nút AI trích xuất việc cần làm / lịch hẹn từ cuộc trò chuyện (Tính năng 5)
           IconButton(
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.event_note_outlined, color: Colors.deepPurple),
+            tooltip: 'AI trích xuất việc cần làm / lịch hẹn',
+            onPressed: _conversationId == null ? null : _openExtractTasksFromConversation,
+          ),
+          IconButton(
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.summarize_outlined, color: Colors.deepPurple),
+            tooltip: 'Tóm tắt AI / Bỏ lỡ gì',
+            onPressed: _conversationId == null ? null : _openSummarySheet,
+          ),
+          IconButton(
+            visualDensity: VisualDensity.compact,
             icon: Icon(
               _isSearching ? Icons.search_off : Icons.search,
               color: _isSearching ? AppColors.primary : AppColors.textMain,
@@ -410,12 +612,12 @@ class _ChatScreenState extends State<ChatScreen> {
               });
             },
           ),
-          // 2. Nút đánh dấu Yêu thích ⭐
           IconButton(
+            visualDensity: VisualDensity.compact,
             icon: Icon(
               _isFavorite ? Icons.star_rounded : Icons.star_border_rounded,
               color: _isFavorite ? Colors.amber : AppColors.textMain,
-              size: 26,
+              size: 25,
             ),
             tooltip: 'Đánh dấu Yêu thích',
             onPressed: _handleToggleFavorite,
@@ -424,7 +626,6 @@ class _ChatScreenState extends State<ChatScreen> {
       ),
       body: Column(
         children: [
-          // Thanh nhập từ khóa tìm kiếm tin nhắn (Chỉ hiện khi bấm icon kính lúp)
           if (_isSearching)
             Container(
               color: Colors.white,
@@ -457,6 +658,14 @@ class _ChatScreenState extends State<ChatScreen> {
             ),
           Expanded(
             child: _buildMessageList(),
+          ),
+          SmartReplyBar(
+            isLoading: _isLoadingSmartReplies,
+            errorMessage: _smartReplyError,
+            suggestions: _smartReplies,
+            onRetry: _handleGetSmartReplies,
+            onClose: _clearSmartReplies,
+            onSelect: _handleSelectSmartReply,
           ),
           _buildMessageInput(),
         ],
@@ -504,8 +713,7 @@ class _ChatScreenState extends State<ChatScreen> {
         return Align(
           alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
           child: GestureDetector(
-            // Nhấn giữ vào tin nhắn của chính mình để xóa
-            onLongPress: isMe ? () => _confirmDeleteMessage(msg) : null,
+            onLongPress: () => _showMessageActions(msg, isMe),
             child: Container(
               margin: const EdgeInsets.symmetric(vertical: 4),
               padding: EdgeInsets.symmetric(
@@ -552,7 +760,7 @@ class _ChatScreenState extends State<ChatScreen> {
                         ),
                       ),
                     )
-                  else
+                  else ...[
                     Text(
                       msg.content,
                       style: TextStyle(
@@ -560,6 +768,22 @@ class _ChatScreenState extends State<ChatScreen> {
                         fontSize: 15,
                       ),
                     ),
+                    MessageTranslationBox(
+                      isMe: isMe,
+                      isLoading: _translatingMessageIds.contains(msg.id),
+                      errorMessage: _translationErrors[msg.id],
+                      translation: _translations[msg.id],
+                      onRetry: () {
+                        final lang = _lastTranslateLang[msg.id] ?? 'vi';
+                        _handleTranslateMessage(msg.id, lang);
+                      },
+                      onDismiss: () {
+                        setState(() {
+                          _clearTranslationState(msg.id);
+                        });
+                      },
+                    ),
+                  ],
                   const SizedBox(height: 4),
                   Row(
                     mainAxisSize: MainAxisSize.min,
@@ -571,7 +795,32 @@ class _ChatScreenState extends State<ChatScreen> {
                           fontSize: 11,
                         ),
                       ),
-                      // Nút thùng rác nhỏ giúp xóa nhanh trên trình duyệt Chrome
+                      if (!isImage) ...[
+                        const SizedBox(width: 6),
+                        InkWell(
+                          onTap: () => _openTranslatePickerForMessage(msg),
+                          child: Icon(
+                            Icons.translate_rounded,
+                            size: 14,
+                            color: isMe ? Colors.white70 : AppColors.textSecondary,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        // Nút nhỏ trích xuất việc cần làm từ riêng tin nhắn này (tiện bấm trên Chrome)
+                        InkWell(
+                          onTap: () => openExtractTasksSheet(
+                            context,
+                            conversationId: _conversationId,
+                            messageId: msg.id,
+                            title: widget.receiverUser.username,
+                          ),
+                          child: Icon(
+                            Icons.event_note_outlined,
+                            size: 14,
+                            color: isMe ? Colors.white70 : AppColors.textSecondary,
+                          ),
+                        ),
+                      ],
                       if (isMe) ...[
                         const SizedBox(width: 6),
                         InkWell(
@@ -596,7 +845,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Widget _buildMessageInput() {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
       decoration: const BoxDecoration(
         color: Colors.white,
         border: Border(top: BorderSide(color: Color(0xFFE5E7EB))),
@@ -605,9 +854,19 @@ class _ChatScreenState extends State<ChatScreen> {
         child: Row(
           children: [
             IconButton(
-              icon: const Icon(Icons.image_outlined, color: AppColors.primary, size: 26),
+              icon: const Icon(Icons.image_outlined, color: AppColors.primary, size: 25),
               tooltip: 'Gửi hình ảnh',
               onPressed: _isSending ? null : _handlePickAndSendImage,
+            ),
+            IconButton(
+              icon: Icon(
+                Icons.auto_awesome,
+                color: _isLoadingSmartReplies ? Colors.grey : Colors.deepPurple,
+                size: 24,
+              ),
+              tooltip: 'AI gợi ý 3 câu trả lời nhanh',
+              onPressed:
+                  (_conversationId == null || _isLoadingSmartReplies) ? null : _handleGetSmartReplies,
             ),
             Expanded(
               child: TextField(

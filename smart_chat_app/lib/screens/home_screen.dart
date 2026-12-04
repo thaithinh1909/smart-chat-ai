@@ -1,5 +1,5 @@
-// File này hiển thị Trang chủ gồm: Tìm kiếm người dùng, Danh sách Chat 1-1 & Nhóm,
-// Bảng Thống kê hoạt động (Statistics), Thông tin cá nhân (Profile) và Chuông Thông báo.
+// File này hiển thị Trang chủ gồm: Tìm kiếm người dùng, Thẻ mở Smart Bot AI,
+// Danh sách Chat 1-1 & Nhóm, Nút mở màn hình Nhắc việc, Bảng Thống kê, Hồ sơ cá nhân và Chuông Thông báo.
 
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -11,6 +11,8 @@ import '../models/user_model.dart';
 import '../models/group_model.dart';
 import 'chat_screen.dart';
 import 'group_chat_screen.dart';
+import 'smart_bot_screen.dart';
+import 'tasks_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -55,7 +57,6 @@ class _HomeScreenState extends State<HomeScreen> {
     });
   }
 
-  // Hàm xử lý khi gõ tìm kiếm người dùng
   void _onSearchUserChanged(String value) {
     setState(() {
       final keyword = value.trim();
@@ -67,8 +68,25 @@ class _HomeScreenState extends State<HomeScreen> {
     });
   }
 
+  // Mở màn hình trò chuyện riêng với Smart Bot AI (Tính năng 4)
+  Future<void> _openSmartBotChat() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (context) => const SmartBotScreen()),
+    );
+    _loadData();
+  }
+
+  // Mở màn hình "Nhắc việc" (Tính năng 5)
+  void _openTasksScreen() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (context) => const TasksScreen()),
+    );
+  }
+
   // ==========================================
-  // [Phần A] Hộp thoại Thống kê hoạt động (📊 Statistics)
+  // [Phần A] Hộp thoại Thống kê hoạt động (Statistics)
   // ==========================================
   Future<void> _showStatisticsDialog() async {
     try {
@@ -135,7 +153,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   // ==========================================
-  // [Phần B] Hộp thoại Thông tin cá nhân (👤 Profile)
+  // [Phần B] Hộp thoại Thông tin cá nhân (Profile)
   // ==========================================
   Future<void> _showProfileDialog() async {
     try {
@@ -503,19 +521,22 @@ class _HomeScreenState extends State<HomeScreen> {
           foregroundColor: AppColors.textMain,
           elevation: 1,
           actions: [
-            // 1. Nút Thống kê 📊
+            // Nút mở màn hình "Nhắc việc" (Tính năng 5)
+            IconButton(
+              icon: const Icon(Icons.checklist_rounded, color: Colors.deepPurple),
+              tooltip: 'Nhắc việc của tôi',
+              onPressed: _openTasksScreen,
+            ),
             IconButton(
               icon: const Icon(Icons.bar_chart_rounded, color: AppColors.primary),
               tooltip: 'Thống kê hoạt động',
               onPressed: _showStatisticsDialog,
             ),
-            // 2. Nút Hồ sơ cá nhân 👤
             IconButton(
               icon: const Icon(Icons.account_circle_outlined),
               tooltip: 'Thông tin cá nhân',
               onPressed: _showProfileDialog,
             ),
-            // 3. Quả chuông thông báo 🔔
             ValueListenableBuilder<List<ChatNotification>>(
               valueListenable: _socketService.notifications,
               builder: (context, notifList, _) {
@@ -530,7 +551,6 @@ class _HomeScreenState extends State<HomeScreen> {
                 );
               },
             ),
-            // 4. Nút Đăng xuất
             IconButton(
               icon: const Icon(Icons.logout, color: Colors.red),
               tooltip: 'Đăng xuất',
@@ -564,11 +584,68 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  // Tab 1: Có thanh Tìm kiếm người dùng + Danh sách User
+  Widget _buildSmartBotBannerCard() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+      child: Material(
+        color: Colors.deepPurple.withOpacity(0.08),
+        borderRadius: BorderRadius.circular(14),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: _openSmartBotChat,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: Colors.deepPurple.withOpacity(0.25)),
+            ),
+            child: Row(
+              children: [
+                CircleAvatar(
+                  radius: 22,
+                  backgroundColor: Colors.deepPurple,
+                  child: const Icon(Icons.smart_toy_rounded, color: Colors.white, size: 24),
+                ),
+                const SizedBox(width: 12),
+                const Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Text(
+                            'Smart Bot AI',
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 15,
+                              color: Colors.deepPurple,
+                            ),
+                          ),
+                          SizedBox(width: 6),
+                          Icon(Icons.auto_awesome, size: 15, color: Colors.deepPurple),
+                        ],
+                      ),
+                      SizedBox(height: 2),
+                      Text(
+                        'Trợ lý AI riêng của bạn • Nhớ ngữ cảnh • Trả lời tức thì',
+                        style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ),
+                ),
+                const Icon(Icons.chevron_right, color: Colors.deepPurple),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildDirectUsersTab() {
     return Column(
       children: [
-        // Thanh tìm kiếm người dùng
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
           child: TextField(
@@ -596,6 +673,7 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
         ),
+        _buildSmartBotBannerCard(),
         Expanded(
           child: FutureBuilder<List<User>>(
             future: _usersFuture,
@@ -682,7 +760,6 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  // Tab 2: Danh sách Nhóm kèm ngôi sao Yêu thích ⭐
   Widget _buildGroupsTab() {
     return FutureBuilder<List<GroupModel>>(
       future: _groupsFuture,

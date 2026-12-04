@@ -1,5 +1,7 @@
-// File này hiển thị Phòng Chat Nhóm tích hợp:
-// Realtime Socket.IO, Quản lý thành viên, Gửi Hình ảnh, Tìm kiếm tin nhắn, Xóa tin nhắn và Yêu thích.
+// File này hiển thị Phòng Chat Nhóm tích hợp đầy đủ:
+// Realtime Socket.IO, Quản lý thành viên, Gửi Hình ảnh, Tìm kiếm tin nhắn, Xóa tin nhắn, Yêu thích,
+// Gợi ý trả lời nhanh AI (Tính năng 1), Tóm tắt AI (Tính năng 2), Dịch tin nhắn (Tính năng 3)
+// và Trích xuất việc cần làm / Lịch hẹn (Tính năng 5).
 
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
@@ -10,6 +12,11 @@ import '../models/user_model.dart';
 import '../services/chat_service.dart';
 import '../services/user_service.dart';
 import '../services/socket_service.dart';
+import '../services/ai_service.dart';
+import '../widgets/smart_reply_bar.dart';
+import '../widgets/ai_summary_sheet.dart';
+import '../widgets/message_translation_view.dart';
+import '../widgets/ai_extract_tasks_sheet.dart';
 import '../utils/constants.dart';
 
 class GroupChatScreen extends StatefulWidget {
@@ -25,6 +32,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
   final ChatService _chatService = ChatService();
   final UserService _userService = UserService();
   final SocketService _socketService = SocketService();
+  final AiService _aiService = AiService();
   final ImagePicker _imagePicker = ImagePicker();
   final TextEditingController _messageController = TextEditingController();
   final TextEditingController _searchMsgController = TextEditingController();
@@ -39,6 +47,17 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
   bool _isSearching = false;
   String? _errorMessage;
 
+  // --- Trạng thái cho Tính năng AI 1: Gợi ý 3 câu trả lời nhanh ---
+  List<String> _smartReplies = [];
+  bool _isLoadingSmartReplies = false;
+  String? _smartReplyError;
+
+  // --- Trạng thái cho Tính năng AI 3: Dịch tin nhắn theo từng messageId ---
+  final Map<int, AiTranslationResult> _translations = {};
+  final Set<int> _translatingMessageIds = {};
+  final Map<int, String> _translationErrors = {};
+  final Map<int, String> _lastTranslateLang = {};
+
   @override
   void initState() {
     super.initState();
@@ -49,6 +68,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
 
   @override
   void dispose() {
+    _aiService.markConversationRead(widget.group.id);
     _socketService.leaveConversation(widget.group.id);
     _socketService.offReceiveMessage();
     _socketService.offMessageDeleted();
@@ -91,6 +111,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
         if (!mounted) return;
         setState(() {
           _messages.removeWhere((msg) => msg.id == deletedMsgId);
+          _clearTranslationState(deletedMsgId);
         });
       });
     } catch (e) {
@@ -111,6 +132,178 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
       });
       _scrollToBottom();
     }
+  }
+
+  // ==========================================
+  // [Phần AI-1] Gọi AI gợi ý 3 câu trả lời nhanh cho cuộc trò chuyện nhóm
+  // ==========================================
+  Future<void> _handleGetSmartReplies() async {
+    if (_isLoadingSmartReplies) return;
+
+    setState(() {
+      _isLoadingSmartReplies = true;
+      _smartReplyError = null;
+    });
+
+    try {
+      final suggestions = await _aiService.getSmartReplies(widget.group.id);
+      if (!mounted) return;
+      setState(() {
+        _smartReplies = suggestions;
+        _isLoadingSmartReplies = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _smartReplyError = e.toString();
+        _isLoadingSmartReplies = false;
+      });
+    }
+  }
+
+  void _handleSelectSmartReply(String suggestion) {
+    _messageController.text = suggestion;
+    _messageController.selection = TextSelection.fromPosition(
+      TextPosition(offset: _messageController.text.length),
+    );
+  }
+
+  void _clearSmartReplies() {
+    setState(() {
+      _smartReplies = [];
+      _smartReplyError = null;
+    });
+  }
+
+  // ==========================================
+  // [Phần AI-2] Mở hộp thoại Tóm tắt AI / "Bỏ lỡ gì" cho Nhóm
+  // ==========================================
+  void _openSummarySheet() {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (_) => AiSummarySheet(
+        conversationId: widget.group.id,
+        title: _groupName,
+      ),
+    );
+  }
+
+  // ==========================================
+  // [Phần AI-5] Mở hộp thoại trích xuất việc cần làm / lịch hẹn từ nhóm
+  // ==========================================
+  void _openExtractTasksFromConversation() {
+    openExtractTasksSheet(
+      context,
+      conversationId: widget.group.id,
+      title: _groupName,
+    );
+  }
+
+  // ==========================================
+  // [Phần AI-3 & AI-5] Menu nhấn giữ tin nhắn trong Nhóm: Dịch / Trích xuất việc / Xóa
+  // ==========================================
+  void _showMessageActions(Message msg, bool isMe) {
+    final bool isTextMessage = msg.type != 'image';
+    if (!isTextMessage && !isMe) return;
+
+    showModalBottomSheet(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetContext) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (isTextMessage) ...[
+                  ListTile(
+                    leading: const Icon(Icons.translate_rounded, color: AppColors.primary),
+                    title: const Text('Dịch tin nhắn'),
+                    subtitle: const Text('Dịch sang Tiếng Việt, Anh, Nhật, Hàn'),
+                    onTap: () {
+                      Navigator.pop(sheetContext);
+                      _openTranslatePickerForMessage(msg);
+                    },
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.event_note_rounded, color: Colors.deepPurple),
+                    title: const Text('Trích xuất việc cần làm / Lịch hẹn'),
+                    subtitle: const Text('AI tách công việc & thời gian từ tin nhắn này'),
+                    onTap: () {
+                      Navigator.pop(sheetContext);
+                      openExtractTasksSheet(
+                        context,
+                        conversationId: widget.group.id,
+                        messageId: msg.id,
+                        title: _groupName,
+                      );
+                    },
+                  ),
+                ],
+                if (isMe)
+                  ListTile(
+                    leading: const Icon(Icons.delete_outline, color: Colors.red),
+                    title: const Text('Xóa tin nhắn', style: TextStyle(color: Colors.red)),
+                    onTap: () {
+                      Navigator.pop(sheetContext);
+                      _confirmDeleteMessage(msg);
+                    },
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  void _openTranslatePickerForMessage(Message msg) {
+    if (msg.type == 'image') return;
+    showTranslateLanguagePicker(
+      context,
+      onSelect: (langOption) {
+        _handleTranslateMessage(msg.id, langOption.code);
+      },
+    );
+  }
+
+  Future<void> _handleTranslateMessage(int messageId, String targetLang) async {
+    if (_translatingMessageIds.contains(messageId)) return;
+
+    setState(() {
+      _translatingMessageIds.add(messageId);
+      _translationErrors.remove(messageId);
+      _lastTranslateLang[messageId] = targetLang;
+    });
+
+    try {
+      final result = await _aiService.translateMessage(messageId, targetLang);
+      if (!mounted) return;
+      setState(() {
+        _translations[messageId] = result;
+        _translatingMessageIds.remove(messageId);
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _translationErrors[messageId] = e.toString();
+        _translatingMessageIds.remove(messageId);
+      });
+    }
+  }
+
+  void _clearTranslationState(int messageId) {
+    _translations.remove(messageId);
+    _translatingMessageIds.remove(messageId);
+    _translationErrors.remove(messageId);
+    _lastTranslateLang.remove(messageId);
   }
 
   // ==========================================
@@ -181,6 +374,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                   if (!mounted) return;
                   setState(() {
                     _messages.removeWhere((item) => item.id == msg.id);
+                    _clearTranslationState(msg.id);
                   });
                 } catch (e) {
                   ScaffoldMessenger.of(context).showSnackBar(
@@ -205,6 +399,8 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
 
     setState(() {
       _isSending = true;
+      _smartReplies = [];
+      _smartReplyError = null;
     });
 
     try {
@@ -528,7 +724,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
               backgroundColor: AppColors.primary.withOpacity(0.15),
               child: const Icon(Icons.groups, color: AppColors.primary),
             ),
-            const SizedBox(width: 10),
+            const SizedBox(width: 8),
             Expanded(
               child: Text(
                 _groupName,
@@ -539,8 +735,21 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
           ],
         ),
         actions: [
-          // 1. Nút Tìm kiếm tin nhắn trong nhóm 🔎
+          // Nút AI trích xuất việc cần làm / lịch hẹn trong nhóm (Tính năng 5)
           IconButton(
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.event_note_outlined, color: Colors.deepPurple),
+            tooltip: 'AI trích xuất việc cần làm / lịch hẹn',
+            onPressed: _openExtractTasksFromConversation,
+          ),
+          IconButton(
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.summarize_outlined, color: Colors.deepPurple),
+            tooltip: 'Tóm tắt AI / Bỏ lỡ gì',
+            onPressed: _openSummarySheet,
+          ),
+          IconButton(
+            visualDensity: VisualDensity.compact,
             icon: Icon(
               _isSearching ? Icons.search_off : Icons.search,
               color: _isSearching ? AppColors.primary : AppColors.textMain,
@@ -556,18 +765,18 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
               });
             },
           ),
-          // 2. Nút đánh dấu nhóm Yêu thích ⭐
           IconButton(
+            visualDensity: VisualDensity.compact,
             icon: Icon(
               _isFavorite ? Icons.star_rounded : Icons.star_border_rounded,
               color: _isFavorite ? Colors.amber : AppColors.textMain,
-              size: 26,
+              size: 24,
             ),
             tooltip: 'Đánh dấu Yêu thích',
             onPressed: _handleToggleFavorite,
           ),
-          // 3. Nút Quản lý thành viên & Đổi tên nhóm
           IconButton(
+            visualDensity: VisualDensity.compact,
             icon: const Icon(Icons.manage_accounts, color: AppColors.primary),
             tooltip: 'Quản lý thành viên & Đổi tên nhóm',
             onPressed: _openGroupManagementSheet,
@@ -607,6 +816,14 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
               ),
             ),
           Expanded(child: _buildMessageList()),
+          SmartReplyBar(
+            isLoading: _isLoadingSmartReplies,
+            errorMessage: _smartReplyError,
+            suggestions: _smartReplies,
+            onRetry: _handleGetSmartReplies,
+            onClose: _clearSmartReplies,
+            onSelect: _handleSelectSmartReply,
+          ),
           _buildMessageInput(),
         ],
       ),
@@ -649,7 +866,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
         return Align(
           alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
           child: GestureDetector(
-            onLongPress: isMe ? () => _confirmDeleteMessage(msg) : null,
+            onLongPress: () => _showMessageActions(msg, isMe),
             child: Container(
               margin: const EdgeInsets.symmetric(vertical: 4),
               padding: EdgeInsets.symmetric(
@@ -709,7 +926,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                         ),
                       ),
                     )
-                  else
+                  else ...[
                     Text(
                       msg.content,
                       style: TextStyle(
@@ -717,6 +934,22 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                         fontSize: 15,
                       ),
                     ),
+                    MessageTranslationBox(
+                      isMe: isMe,
+                      isLoading: _translatingMessageIds.contains(msg.id),
+                      errorMessage: _translationErrors[msg.id],
+                      translation: _translations[msg.id],
+                      onRetry: () {
+                        final lang = _lastTranslateLang[msg.id] ?? 'vi';
+                        _handleTranslateMessage(msg.id, lang);
+                      },
+                      onDismiss: () {
+                        setState(() {
+                          _clearTranslationState(msg.id);
+                        });
+                      },
+                    ),
+                  ],
                   const SizedBox(height: 4),
                   Row(
                     mainAxisSize: MainAxisSize.min,
@@ -728,6 +961,31 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                           fontSize: 11,
                         ),
                       ),
+                      if (!isImage) ...[
+                        const SizedBox(width: 6),
+                        InkWell(
+                          onTap: () => _openTranslatePickerForMessage(msg),
+                          child: Icon(
+                            Icons.translate_rounded,
+                            size: 14,
+                            color: isMe ? Colors.white70 : AppColors.textSecondary,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        InkWell(
+                          onTap: () => openExtractTasksSheet(
+                            context,
+                            conversationId: widget.group.id,
+                            messageId: msg.id,
+                            title: _groupName,
+                          ),
+                          child: Icon(
+                            Icons.event_note_outlined,
+                            size: 14,
+                            color: isMe ? Colors.white70 : AppColors.textSecondary,
+                          ),
+                        ),
+                      ],
                       if (isMe) ...[
                         const SizedBox(width: 6),
                         InkWell(
@@ -752,7 +1010,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
 
   Widget _buildMessageInput() {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
       decoration: const BoxDecoration(
         color: Colors.white,
         border: Border(top: BorderSide(color: Color(0xFFE5E7EB))),
@@ -761,9 +1019,18 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
         child: Row(
           children: [
             IconButton(
-              icon: const Icon(Icons.image_outlined, color: AppColors.primary, size: 26),
+              icon: const Icon(Icons.image_outlined, color: AppColors.primary, size: 25),
               tooltip: 'Gửi hình ảnh vào nhóm',
               onPressed: _isSending ? null : _handlePickAndSendImage,
+            ),
+            IconButton(
+              icon: Icon(
+                Icons.auto_awesome,
+                color: _isLoadingSmartReplies ? Colors.grey : Colors.deepPurple,
+                size: 24,
+              ),
+              tooltip: 'AI gợi ý 3 câu trả lời nhanh',
+              onPressed: _isLoadingSmartReplies ? null : _handleGetSmartReplies,
             ),
             Expanded(
               child: TextField(

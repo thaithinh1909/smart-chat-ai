@@ -11,6 +11,7 @@ require('./config/db.js');
 const authRoutes = require('./routes/authRoutes.js'); 
 const userRoutes = require('./routes/userRoutes.js'); 
 const chatRoutes = require('./routes/chatRoutes.js');
+const aiRoutes = require('./routes/aiRoutes.js'); // THÊM DÒNG NÀY
 const { setupChatSocket } = require('./sockets/chatSocket.js');
 
 const app = express();
@@ -35,6 +36,7 @@ app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
 app.use('/api/auth', authRoutes);
 app.use('/api/users', userRoutes); 
 app.use('/api/chat', chatRoutes);
+app.use('/api/ai', aiRoutes);
 
 app.get('/', (req, res) => {
     res.json({ message: "SMART CHAT API & SOCKET.IO IS RUNNING!" });

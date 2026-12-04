@@ -1,17 +1,22 @@
-// File này xử lý các logic liên quan đến Người dùng: Danh sách, Tìm kiếm và Hồ sơ cá nhân
+// File này xử lý các logic liên quan đến Người dùng: Danh sách, Tìm kiếm và Hồ sơ cá nhân.
+// Dữ liệu đi: userRoutes -> verifyToken -> userController -> MySQL (bảng users) -> trả JSON về Flutter.
 
 const db = require('../config/db');
 
+// Email định danh của tài khoản hệ thống Smart Bot AI (ẩn khỏi danh sách người dùng thường)
+const SMART_BOT_EMAIL = 'smartbot@ai.system';
+
 // ==========================================
-// [A] LẤY DANH SÁCH TẤT CẢ NGƯỜI DÙNG
+// [A] LẤY DANH SÁCH TẤT CẢ NGƯỜI DÙNG (TRỪ BẢN THÂN VÀ SMART BOT)
 // ==========================================
 const getAllUsers = async (req, res) => {
     try {
         const currentUserId = req.user.userId;
 
+        // Nếu xóa điều kiện email != ? -> Smart Bot sẽ xuất hiện lẫn vào danh sách bạn bè và tạo nhóm
         const [users] = await db.query(
-            'SELECT id, username, email, avatar_url, created_at FROM users WHERE id != ?', 
-            [currentUserId]
+            'SELECT id, username, email, avatar_url, created_at FROM users WHERE id != ? AND email != ?',
+            [currentUserId, SMART_BOT_EMAIL]
         );
 
         res.status(200).json(users);
@@ -27,7 +32,6 @@ const getAllUsers = async (req, res) => {
 const searchUsers = async (req, res) => {
     try {
         const currentUserId = req.user.userId;
-        // Lấy từ khóa từ URL query: /api/users/search?keyword=thinh
         const keyword = req.query.keyword ? req.query.keyword.trim() : '';
 
         const searchPattern = `%${keyword}%`;
@@ -35,9 +39,9 @@ const searchUsers = async (req, res) => {
         const [users] = await db.query(
             `SELECT id, username, email, avatar_url 
              FROM users 
-             WHERE id != ? AND (username LIKE ? OR email LIKE ?)
+             WHERE id != ? AND email != ? AND (username LIKE ? OR email LIKE ?)
              ORDER BY username ASC`,
-            [currentUserId, searchPattern, searchPattern]
+            [currentUserId, SMART_BOT_EMAIL, searchPattern, searchPattern]
         );
 
         res.status(200).json(users);
