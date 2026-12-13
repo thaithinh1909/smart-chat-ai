@@ -1,5 +1,6 @@
 // File này hiển thị Trang chủ gồm: Tìm kiếm người dùng, Thẻ mở Smart Bot AI,
-// Danh sách Chat 1-1 & Nhóm, Nút mở màn hình Nhắc việc, Bảng Thống kê, Hồ sơ cá nhân và Chuông Thông báo.
+// Danh sách Chat 1-1 & Nhóm, Nút mở màn hình Nhắc việc, Bảng Thống kê, Hồ sơ cá nhân,
+// Chuông Thông báo và tự động lắng nghe cuộc gọi đến qua CallService.
 
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -7,6 +8,7 @@ import '../utils/constants.dart';
 import '../services/user_service.dart';
 import '../services/chat_service.dart';
 import '../services/socket_service.dart';
+import '../services/call_service.dart';
 import '../models/user_model.dart';
 import '../models/group_model.dart';
 import 'chat_screen.dart';
@@ -25,6 +27,7 @@ class _HomeScreenState extends State<HomeScreen> {
   final UserService _userService = UserService();
   final ChatService _chatService = ChatService();
   final SocketService _socketService = SocketService();
+  final CallService _callService = CallService();
   final TextEditingController _searchUserController = TextEditingController();
 
   late Future<List<User>> _usersFuture;
@@ -34,8 +37,13 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     _loadData();
-    _socketService.connect();
+    _initRealtime();
     _socketService.latestNotification.addListener(_handleIncomingNotificationBanner);
+  }
+
+  Future<void> _initRealtime() async {
+    await _socketService.connect();
+    _callService.bindSocketListeners();
   }
 
   @override
@@ -387,6 +395,9 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void _logout() async {
+    if (_callService.status != CallStatus.idle) {
+      await _callService.hangUp();
+    }
     _socketService.disconnect();
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove('jwt_token');
@@ -443,7 +454,10 @@ class _HomeScreenState extends State<HomeScreen> {
                                   return CheckboxListTile(
                                     value: isSelected,
                                     title: Text(user.username),
-                                    subtitle: Text(user.email, style: const TextStyle(fontSize: 12)),
+                                    subtitle: Text(
+                                      user.email,
+                                      style: const TextStyle(fontSize: 12),
+                                    ),
                                     onChanged: (bool? checked) {
                                       setDialogState(() {
                                         if (checked == true) {

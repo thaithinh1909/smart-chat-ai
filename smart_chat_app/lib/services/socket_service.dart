@@ -1,6 +1,5 @@
 // File này quản lý kết nối Socket.IO: danh sách Online, Thông báo, Tin nhắn Realtime,
-// sự kiện Xóa tin nhắn và sự kiện Smart Bot đang gõ (bot_typing).
-// Dữ liệu đi: Backend Socket.IO -> SocketService -> các màn hình (HomeScreen, ChatScreen, GroupChatScreen, SmartBotScreen).
+// sự kiện Xóa tin nhắn, Smart Bot đang gõ (bot_typing) và WebRTC Call Signaling.
 
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -47,6 +46,8 @@ class SocketService {
   IO.Socket? _socket;
   int? _currentUserId;
   int? _currentConversationId;
+
+  int? get currentUserId => _currentUserId;
 
   final ValueNotifier<List<int>> onlineUsers = ValueNotifier<List<int>>([]);
   final ValueNotifier<List<ChatNotification>> notifications =
@@ -154,10 +155,6 @@ class SocketService {
     _socket?.off('message_deleted');
   }
 
-  // ==========================================
-  // [TÍNH NĂNG 4] Lắng nghe trạng thái "Smart Bot đang gõ..." qua Socket.IO
-  // ==========================================
-  // Nếu xóa hàm này: Màn hình SmartBotScreen sẽ không nhận được tín hiệu 'bot_typing' từ Backend
   void onBotTyping(Function(int conversationId, bool isTyping) callback) {
     _socket?.off('bot_typing');
     _socket?.on('bot_typing', (data) {
@@ -183,6 +180,183 @@ class SocketService {
 
   void clearAllNotifications() {
     notifications.value = [];
+  }
+
+  // ==========================================
+  // [MỚI] WebRTC Call Signaling (Gọi thoại & Video 1-1)
+  // ==========================================
+
+  void emitCallUser({
+    required int callerId,
+    required String callerName,
+    required int calleeId,
+    int? conversationId,
+    String callType = 'audio',
+  }) {
+    _socket?.emit('call_user', {
+      'callerId': callerId,
+      'callerName': callerName,
+      'calleeId': calleeId,
+      'conversationId': conversationId,
+      'callType': callType,
+    });
+  }
+
+  void emitAcceptCall({required String callId, required int calleeId}) {
+    _socket?.emit('accept_call', {
+      'callId': callId,
+      'calleeId': calleeId,
+    });
+  }
+
+  void emitRejectCall({required String callId, required int calleeId, String? reason}) {
+    _socket?.emit('reject_call', {
+      'callId': callId,
+      'calleeId': calleeId,
+      if (reason != null) 'reason': reason,
+    });
+  }
+
+  void emitCancelCall({required String callId, required int callerId, String? reason}) {
+    _socket?.emit('cancel_call', {
+      'callId': callId,
+      'callerId': callerId,
+      if (reason != null) 'reason': reason,
+    });
+  }
+
+  void emitEndCall({required String callId, required int userId, String? reason}) {
+    _socket?.emit('end_call', {
+      'callId': callId,
+      'userId': userId,
+      if (reason != null) 'reason': reason,
+    });
+  }
+
+  void emitWebRtcOffer({
+    required String callId,
+    required int fromUserId,
+    required int targetUserId,
+    required Map<String, dynamic> sdp,
+  }) {
+    _socket?.emit('webrtc_offer', {
+      'callId': callId,
+      'fromUserId': fromUserId,
+      'targetUserId': targetUserId,
+      'sdp': sdp,
+    });
+  }
+
+  void emitWebRtcAnswer({
+    required String callId,
+    required int fromUserId,
+    required int targetUserId,
+    required Map<String, dynamic> sdp,
+  }) {
+    _socket?.emit('webrtc_answer', {
+      'callId': callId,
+      'fromUserId': fromUserId,
+      'targetUserId': targetUserId,
+      'sdp': sdp,
+    });
+  }
+
+  void emitWebRtcIceCandidate({
+    required String callId,
+    required int fromUserId,
+    required int targetUserId,
+    required Map<String, dynamic> candidate,
+  }) {
+    _socket?.emit('webrtc_ice_candidate', {
+      'callId': callId,
+      'fromUserId': fromUserId,
+      'targetUserId': targetUserId,
+      'candidate': candidate,
+    });
+  }
+
+  void onIncomingCall(Function(Map<String, dynamic>) callback) {
+    _socket?.off('incoming_call');
+    _socket?.on('incoming_call', (data) {
+      if (data != null) callback(Map<String, dynamic>.from(data));
+    });
+  }
+
+  void onCallRinging(Function(Map<String, dynamic>) callback) {
+    _socket?.off('call_ringing');
+    _socket?.on('call_ringing', (data) {
+      if (data != null) callback(Map<String, dynamic>.from(data));
+    });
+  }
+
+  void onCallAccepted(Function(Map<String, dynamic>) callback) {
+    _socket?.off('call_accepted');
+    _socket?.on('call_accepted', (data) {
+      if (data != null) callback(Map<String, dynamic>.from(data));
+    });
+  }
+
+  void onCallRejected(Function(Map<String, dynamic>) callback) {
+    _socket?.off('call_rejected');
+    _socket?.on('call_rejected', (data) {
+      if (data != null) callback(Map<String, dynamic>.from(data));
+    });
+  }
+
+  void onCallCancelled(Function(Map<String, dynamic>) callback) {
+    _socket?.off('call_cancelled');
+    _socket?.on('call_cancelled', (data) {
+      if (data != null) callback(Map<String, dynamic>.from(data));
+    });
+  }
+
+  void onCallEnded(Function(Map<String, dynamic>) callback) {
+    _socket?.off('call_ended');
+    _socket?.on('call_ended', (data) {
+      if (data != null) callback(Map<String, dynamic>.from(data));
+    });
+  }
+
+  void onCallBusy(Function(Map<String, dynamic>) callback) {
+    _socket?.off('call_busy');
+    _socket?.on('call_busy', (data) {
+      if (data != null) callback(Map<String, dynamic>.from(data));
+    });
+  }
+
+  void onCallUnavailable(Function(Map<String, dynamic>) callback) {
+    _socket?.off('call_unavailable');
+    _socket?.on('call_unavailable', (data) {
+      if (data != null) callback(Map<String, dynamic>.from(data));
+    });
+  }
+
+  void onCallNoAnswer(Function(Map<String, dynamic>) callback) {
+    _socket?.off('call_no_answer');
+    _socket?.on('call_no_answer', (data) {
+      if (data != null) callback(Map<String, dynamic>.from(data));
+    });
+  }
+
+  void onWebRtcOffer(Function(Map<String, dynamic>) callback) {
+    _socket?.off('webrtc_offer');
+    _socket?.on('webrtc_offer', (data) {
+      if (data != null) callback(Map<String, dynamic>.from(data));
+    });
+  }
+
+  void onWebRtcAnswer(Function(Map<String, dynamic>) callback) {
+    _socket?.off('webrtc_answer');
+    _socket?.on('webrtc_answer', (data) {
+      if (data != null) callback(Map<String, dynamic>.from(data));
+    });
+  }
+
+  void onWebRtcIceCandidate(Function(Map<String, dynamic>) callback) {
+    _socket?.off('webrtc_ice_candidate');
+    _socket?.on('webrtc_ice_candidate', (data) {
+      if (data != null) callback(Map<String, dynamic>.from(data));
+    });
   }
 
   void disconnect() {

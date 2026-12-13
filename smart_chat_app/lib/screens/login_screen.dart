@@ -19,7 +19,11 @@ class _LoginScreenState extends State<LoginScreen> {
   void _handleLogin() async {
     String email = _emailController.text.trim();
     String password = _passwordController.text.trim();
+   
     
+  
+
+
     if (email.isEmpty || password.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Vui lòng nhập đầy đủ thông tin!')),

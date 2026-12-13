@@ -1,7 +1,7 @@
 // File này hiển thị giao diện Nhắn tin 1-1 tích hợp đầy đủ:
-// Realtime Socket.IO, Gửi Hình ảnh, Tìm kiếm tin nhắn, Xóa tin nhắn, Yêu thích,
-// Gợi ý trả lời nhanh AI (Tính năng 1), Tóm tắt AI (Tính năng 2), Dịch tin nhắn (Tính năng 3)
-// và Trích xuất việc cần làm / Lịch hẹn (Tính năng 5).
+// Realtime Socket.IO, Gọi thoại & Gọi video 1-1 (WebRTC), Gửi Hình ảnh, Tìm kiếm tin nhắn,
+// Xóa tin nhắn, Yêu thích, Gợi ý trả lời nhanh AI (Tính năng 1), Tóm tắt AI (Tính năng 2),
+// Dịch tin nhắn (Tính năng 3) và Trích xuất việc cần làm / Lịch hẹn (Tính năng 5).
 
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
@@ -11,6 +11,7 @@ import '../models/message_model.dart';
 import '../services/chat_service.dart';
 import '../services/socket_service.dart';
 import '../services/ai_service.dart';
+import '../services/call_service.dart';
 import '../widgets/smart_reply_bar.dart';
 import '../widgets/ai_summary_sheet.dart';
 import '../widgets/message_translation_view.dart';
@@ -30,6 +31,7 @@ class _ChatScreenState extends State<ChatScreen> {
   final ChatService _chatService = ChatService();
   final SocketService _socketService = SocketService();
   final AiService _aiService = AiService();
+  final CallService _callService = CallService();
   final ImagePicker _imagePicker = ImagePicker();
   final TextEditingController _messageController = TextEditingController();
   final TextEditingController _searchMsgController = TextEditingController();
@@ -516,6 +518,32 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   // ==========================================
+  // [MỚI] Bắt đầu cuộc gọi thoại hoặc gọi video 1-1
+  // ==========================================
+  Future<void> _handleStartCall(String callType) async {
+    final started = await _callService.startOutgoingCall(
+      calleeId: widget.receiverUser.id,
+      calleeName: widget.receiverUser.username,
+      conversationId: _conversationId,
+      callType: callType,
+    );
+
+    if (!mounted) return;
+    if (started && _callService.status != CallStatus.idle) {
+      Navigator.pushNamed(context, '/call');
+    } else if (!started) {
+      final reason =
+          _callService.endReason ?? 'Không thể bắt đầu cuộc gọi lúc này.';
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(reason),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
+  }
+
+  // ==========================================
   // [Phần D] Giao diện màn hình Chat
   // ==========================================
   @override
@@ -544,14 +572,14 @@ class _ChatScreenState extends State<ChatScreen> {
                     ),
                   ),
                 ),
-                const SizedBox(width: 10),
+                const SizedBox(width: 8),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
                         widget.receiverUser.username,
-                        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
                         overflow: TextOverflow.ellipsis,
                       ),
                       Row(
@@ -565,11 +593,14 @@ class _ChatScreenState extends State<ChatScreen> {
                             ),
                           ),
                           const SizedBox(width: 4),
-                          Text(
-                            isOnline ? 'Đang hoạt động' : 'Ngoại tuyến',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: isOnline ? AppColors.onlineGreen : AppColors.textSecondary,
+                          Flexible(
+                            child: Text(
+                              isOnline ? 'Đang hoạt động' : 'Ngoại tuyến',
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: isOnline ? AppColors.onlineGreen : AppColors.textSecondary,
+                              ),
                             ),
                           ),
                         ],
@@ -582,24 +613,49 @@ class _ChatScreenState extends State<ChatScreen> {
           },
         ),
         actions: [
+          // Nút gọi thoại 1-1
+          IconButton(
+            visualDensity: VisualDensity.compact,
+            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            icon: const Icon(Icons.call, color: AppColors.primary, size: 22),
+            tooltip: 'Gọi thoại 1-1',
+            onPressed: () => _handleStartCall('audio'),
+          ),
+          // Nút gọi video 1-1
+          IconButton(
+            visualDensity: VisualDensity.compact,
+            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            icon: const Icon(Icons.videocam, color: AppColors.primary, size: 23),
+            tooltip: 'Gọi video 1-1',
+            onPressed: () => _handleStartCall('video'),
+          ),
           // Nút AI trích xuất việc cần làm / lịch hẹn từ cuộc trò chuyện (Tính năng 5)
           IconButton(
             visualDensity: VisualDensity.compact,
-            icon: const Icon(Icons.event_note_outlined, color: Colors.deepPurple),
+            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            icon: const Icon(Icons.event_note_outlined, color: Colors.deepPurple, size: 22),
             tooltip: 'AI trích xuất việc cần làm / lịch hẹn',
             onPressed: _conversationId == null ? null : _openExtractTasksFromConversation,
           ),
           IconButton(
             visualDensity: VisualDensity.compact,
-            icon: const Icon(Icons.summarize_outlined, color: Colors.deepPurple),
+            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            icon: const Icon(Icons.summarize_outlined, color: Colors.deepPurple, size: 22),
             tooltip: 'Tóm tắt AI / Bỏ lỡ gì',
             onPressed: _conversationId == null ? null : _openSummarySheet,
           ),
           IconButton(
             visualDensity: VisualDensity.compact,
+            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+            padding: const EdgeInsets.symmetric(horizontal: 4),
             icon: Icon(
               _isSearching ? Icons.search_off : Icons.search,
               color: _isSearching ? AppColors.primary : AppColors.textMain,
+              size: 22,
             ),
             tooltip: 'Tìm kiếm tin nhắn',
             onPressed: () {
@@ -614,10 +670,12 @@ class _ChatScreenState extends State<ChatScreen> {
           ),
           IconButton(
             visualDensity: VisualDensity.compact,
+            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+            padding: const EdgeInsets.symmetric(horizontal: 4),
             icon: Icon(
               _isFavorite ? Icons.star_rounded : Icons.star_border_rounded,
               color: _isFavorite ? Colors.amber : AppColors.textMain,
-              size: 25,
+              size: 23,
             ),
             tooltip: 'Đánh dấu Yêu thích',
             onPressed: _handleToggleFavorite,
@@ -806,7 +864,6 @@ class _ChatScreenState extends State<ChatScreen> {
                           ),
                         ),
                         const SizedBox(width: 6),
-                        // Nút nhỏ trích xuất việc cần làm từ riêng tin nhắn này (tiện bấm trên Chrome)
                         InkWell(
                           onTap: () => openExtractTasksSheet(
                             context,
@@ -865,8 +922,9 @@ class _ChatScreenState extends State<ChatScreen> {
                 size: 24,
               ),
               tooltip: 'AI gợi ý 3 câu trả lời nhanh',
-              onPressed:
-                  (_conversationId == null || _isLoadingSmartReplies) ? null : _handleGetSmartReplies,
+              onPressed: (_conversationId == null || _isLoadingSmartReplies)
+                  ? null
+                  : _handleGetSmartReplies,
             ),
             Expanded(
               child: TextField(
